@@ -1,0 +1,9 @@
+fastapi>=0.124.1
+uvicorn[standard]
+pydantic>=2.7
+python-dotenv
+google-adk==2.0.0
+google-api-core
+httpx
+pytest
+pytest-asyncio
