@@ -1,184 +1,148 @@
-## Sentiment Agent – Complaint Management System
+# Sentiment Agent – Complaint Management System
 
-This service is a **production-ready Sentiment Agent** for a multi-agent complaint management system.  
-It exposes an async FastAPI API backed by **Google Gemini 2.0 Flash** via **Google ADK** and applies deterministic scoring logic for urgency and priority.
+This service is a **production-ready AI Sentiment Agent** designed for a multi-agent complaint management system. It exposes an asynchronous FastAPI API backed by **Google Gemini 2.5 Flash** via the Google ADK to provide deep semantic, emotional, and structural analysis of customer complaints, paired with a local high-volume safety-boost mechanism.
+
+### 🌟 Key Enhancements in this Fork
+
+* **Full AI Autonomy**: Urgency scoring (0–100) and Priority routing (P0–P3) are now dynamically inferred by Gemini's contextual reasoning rather than rigid local keyword heuristics.
+* **Robust JSON Guardrails**: Built-in automatic string sanitization to strip unexpected Markdown wrappers (```json ... ```) frequently returned by advanced LLMs, preventing `JSONDecodeError` runtime crashes.
+
+---
 
 ### Architecture Overview
 
-- **FastAPI layer (`app/main.py`)**: HTTP API, request/response validation, error handling.
-- **Domain models (`app/models.py`)**: Pydantic models for requests, responses, and enums.
-- **Scoring logic (`app/scoring.py`)**: Deterministic urgency score and priority mapping.
-- **Prompting (`app/prompts.py`)**: System prompt and few-shot examples for Gemini.
-- **Agent wrapper (`app/agent.py`)**: Google ADK `Agent` with Gemini 2.0 Flash.
-- **Configuration (`app/config.py`)**: Environment-driven settings.
-- **Utilities & logging (`app/utils.py`)**: Structured JSON logging helpers.
+* **FastAPI Layer (`app/main.py`)**: Handles async HTTP endpoints, input/output validation via Pydantic, and global error handling.
+* **Agent Wrapper (`app/agent.py`)**: Core Google ADK `Agent` implementation managing sessions, fallback routing, and LLM output parsing.
+* **Prompting (`app/prompts.py`)**: System persona constraints, precise evaluation rubrics, and high-quality few-shot examples for the LLM.
+* **Domain Models (`app/models.py`)**: Structured Pydantic schemas enforcing data integrity for upstream and downstream orchestration.
+* **Configuration (`app/config.py`)**: Centralized Pydantic-Settings management for environment variables.
 
-The agent is intended to be orchestrated by upstream triage agents and to feed downstream routing agents.
+---
 
 ### Environment Variables
 
-Create a `.env` file based on `.env.example`:
+Create a `.env` file in the root directory. To support both the legacy code hooks and the modern Google GenAI SDK under the hood, **both API key variables must be set**:
 
-- **`GOOGLE_API_KEY`**: Gemini API key (required for calling Gemini 2.0 Flash).
-- **`GEMINI_MODEL`**: Model name, default `gemini-2.0-flash`.
-- **`AGENT_MODE`**: `auto` | `online` | `offline`.
-  - `auto` (default): use Gemini when API key is present, otherwise offline fallback.
-  - `online`: force Gemini-only, fail fast if API key is missing or upstream fails.
-  - `offline`: never call Gemini, use local heuristic sentiment/emotion labels.
-- **`ENVIRONMENT`**: `local` | `dev` | `prod`.
-- **`LOG_LEVEL`**: e.g. `INFO`, `DEBUG`.
-- **`REQUEST_TIMEOUT_SECONDS`**: ADK runner timeout per request.
+```text
+GOOGLE_API_KEY=AIzaSy...   # Read by app/agent.py safety checks
+GEMINI_API_KEY=AIzaSy...   # Read by underlying Google GenAI Client
+GEMINI_MODEL=gemini-2.5-flash
+AGENT_MODE=online          # auto | online | offline
+ENVIRONMENT=local          # local | dev | prod
+LOG_LEVEL=INFO
+REQUEST_TIMEOUT_SECONDS=20
+
+```
+
+#### Mode Explanations:
+
+* `online`: Forces Gemini-only execution. Fails fast if keys are missing or upstream APIs timeout.
+* `offline`: Completely bypasses remote calls. Uses deterministic local regex heuristics for low-cost testing.
+* `auto` (Default): Uses Gemini if keys are detected; gracefully drops down to offline heuristics on failure.
+
+---
 
 ### Setup & Installation
 
 ```bash
+# Clone and enter the repository
 cd sentiment-agent
+
+# Create and activate virtual environment
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate  # On Windows use: .venv\Scripts\activate
+
+# Upgrade pip and install dependencies
 pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env and set GOOGLE_API_KEY (optional when AGENT_MODE=offline)
+
 ```
+
+---
 
 ### Running Locally
 
-Start the API with uvicorn:
+Start the Uvicorn development server with hot-reload enabled:
 
 ```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload
+
 ```
 
-Mode examples:
+The interactive API documentation will be available immediately at: **`http://127.0.0.1:8000/docs`**
 
-```bash
-# Online with Gemini API
-AGENT_MODE=online
-GOOGLE_API_KEY=your_key
+---
 
-# Offline local fallback only
-AGENT_MODE=offline
-```
+### API Specifications & Formats
 
-Health check:
+#### 1. Single Analysis – `POST /analyze`
 
-```bash
-curl http://localhost:8000/health
-```
-
-#### Single Analysis – `POST /analyze`
-
-Request:
+**Request:**
 
 ```bash
 curl -X POST http://localhost:8000/analyze \
   -H "Content-Type: application/json" \
   -d '{
-    "text": "Your service is terrible and I cannot access my account."
+    "text": "Your server is down! I am losing thousands of dollars every minute! Fix it now!",
+    "duplicate_count": 100
   }'
+
 ```
 
-Example response:
+**Response (Code 200):**
 
 ```json
 {
   "sentiment": "negative",
   "emotion": "anger",
-  "urgency_score": 92,
+  "urgency_score": 98,
   "priority": "P0",
-  "reasoning": "Customer reports critical access failure with strong negative language."
+  "reasoning": "Customer reports a critical server outage leading to significant financial loss, demanding immediate action. Duplicate complaint volume is high (duplicate_count=100), so priority was boosted by one level."
 }
+
 ```
 
-#### Batch Analysis – `POST /batch-analyze`
+#### 2. Batch Analysis – `POST /batch-analyze`
 
-Request:
+Designed for upstream data pipelines to bulk-enrich triage queues efficiently.
+
+**Request:**
 
 ```bash
 curl -X POST http://localhost:8000/batch-analyze \
   -H "Content-Type: application/json" \
   -d '{
-    "texts": [
-      "Your service is terrible and I cannot access my account.",
-      "The new dashboard looks great, thanks!"
-    ]
+    "texts": ["Great update!", "I am hacked!"],
+    "duplicate_counts": [0, 5]
   }'
+
 ```
 
-Response:
+---
 
-```json
-{
-  "results": [
-    {
-      "sentiment": "negative",
-      "emotion": "anger",
-      "urgency_score": 92,
-      "priority": "P0",
-      "reasoning": "Customer reports critical access failure with strong negative language."
-    },
-    {
-      "sentiment": "positive",
-      "emotion": "happiness",
-      "urgency_score": 5,
-      "priority": "P3",
-      "reasoning": "Positive feedback without any issue, very low urgency."
-    }
-  ]
-}
-```
+### Multi-Agent Integration Flow
 
-### Testing
+1. **Upstream Triage / Ingestion**: Captures raw user input and aggregates repetition metrics (`duplicate_count`), then invokes `/batch-analyze`.
+2. **Sentiment Agent (This Service)**: Processes text with Gemini to extract emotional states, assigns a raw risk score (0–100), maps it to a standard priority, and triggers a local escalation multiplier if `duplicate_count > 20`.
+3. **Downstream Routing**: Consumes the structured output (`priority`, `urgency_score`) to automatically route tickets to real-time Slack/PagerDuty alerts (`P0`) or standard email backlogs (`P3`).
 
-Run the pytest suite:
+---
+
+### Testing & Deployment
+
+#### Run Test Suite
 
 ```bash
 pytest
+
 ```
 
-Tests cover:
-
-- **Scoring logic** (`tests/test_scoring.py`)
-- **Deterministic priority mapping** (`tests/test_agent.py`)
-- **API validation and health endpoint** (`tests/test_api.py`)
-
-### Docker & Cloud Run Deployment
-
-#### Build the image
+#### Docker Build
 
 ```bash
-cd sentiment-agent
 docker build -t sentiment-agent:latest .
+docker run --rm -p 8080:8080 --env-file .env sentiment-agent:latest
+
 ```
 
-Run locally:
-
-```bash
-docker run --rm -p 8080:8080 \
-  -e GOOGLE_API_KEY=your_key \
-  -e GEMINI_MODEL=gemini-2.0-flash \
-  sentiment-agent:latest
-```
-
-#### Deploy to Cloud Run (example with gcloud)
-
-```bash
-gcloud builds submit --tag gcr.io/PROJECT_ID/sentiment-agent
-
-gcloud run deploy sentiment-agent \
-  --image gcr.io/PROJECT_ID/sentiment-agent \
-  --platform managed \
-  --region REGION \
-  --allow-unauthenticated \
-  --set-env-vars GOOGLE_API_KEY=your_key,GEMINI_MODEL=gemini-2.0-flash,ENVIRONMENT=prod
-```
-
-### Integration with Other Agents
-
-- **Input**: JSON body with `text` field representing the customer complaint.
-- **Output**: Structured JSON with `sentiment`, `emotion`, `urgency_score`, `priority`, and `reasoning`.
-- **Triage Agent**: Can call `/analyze` or `/batch-analyze` to enrich complaints before routing.
-- **Routing Agent**: Can use `priority` and `urgency_score` to choose queues or channels.
-
-All outputs are deterministic in terms of **priority mapping** and **urgency scoring heuristics**, even though the underlying LLM may be probabilistic. The ADK-based agent and FastAPI layer are cleanly separated to keep the architecture maintainable and production-ready.
-
+---
